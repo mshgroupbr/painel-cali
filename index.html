@@ -676,6 +676,25 @@
     </div>
   </div>
 
+  <!-- Limite de reservas por data/horário -->
+  <div class="resumo-strip" id="limite-strip">
+    <div class="resumo-date">LIMITE DE RESERVAS POR DIA (HORÁRIO = CORTE)</div>
+    <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.8rem;align-items:center;">
+      <input type="date" class="filtro-data" id="limite-data" style="width:150px;">
+      <select class="filtro-data" id="limite-horario" style="width:100px;">
+        <option>11:00</option><option>11:30</option><option>12:00</option><option>12:30</option>
+        <option>13:00</option><option>13:30</option><option>14:00</option><option>14:30</option>
+        <option>15:00</option><option>15:30</option><option>16:00</option><option>16:30</option>
+        <option>17:00</option><option>17:30</option><option>18:00</option><option>18:30</option>
+        <option>19:00</option><option>19:30</option><option>20:00</option><option>20:30</option>
+        <option>21:00</option><option>21:30</option><option>22:00</option>
+      </select>
+      <input type="number" min="1" class="filtro-data" id="limite-pessoas" placeholder="Máx. pessoas/dia" style="width:130px;">
+      <button class="btn-hoje" style="border-color:var(--verde-ok);color:var(--verde-ok);" onclick="definirLimite()">✓ Definir limite</button>
+    </div>
+    <div id="limites-lista" style="display:flex;flex-direction:column;gap:0.5rem;"></div>
+  </div>
+
   <!-- Controles -->
   <div class="controls">
     <input type="date" class="filtro-data" id="filtro-data" onchange="aplicarFiltros()">
@@ -1045,6 +1064,7 @@ function iniciarApp() {
   document.getElementById('filtro-data').value = hoje;
   atualizarResumoDate();
   carregarReservas();
+  iniciarLimites();
 }
 
 function atualizarResumoDate() {
@@ -1083,6 +1103,7 @@ function carregarReservas() {
 
     atualizarResumo();
     renderLista();
+    renderLimites();
   });
 }
 
@@ -1496,6 +1517,67 @@ function formatarData(iso) {
   if (!iso) return '';
   const [y, m, d] = iso.split('-');
   return `${d}/${m}/${y}`;
+}
+
+
+// ══════════════════════
+//  LIMITE DE RESERVAS POR DIA (horário = corte, pessoas = total do dia)
+// ══════════════════════
+let limitesReservas = {};
+
+function hojeISOLimite() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+
+function iniciarLimites() {
+  db.ref('limites_reservas').on('value', snap => {
+    limitesReservas = snap.val() || {};
+    renderLimites();
+  });
+}
+
+function renderLimites() {
+  const el = document.getElementById('limites-lista');
+  if (!el) return;
+  const hoje = hojeISOLimite();
+  let entradas = Object.keys(limitesReservas)
+    .filter(data => data >= hoje)
+    .map(data => ({ data, ...limitesReservas[data] }))
+    .sort((a, b) => a.data.localeCompare(b.data));
+
+  if (!entradas.length) {
+    el.innerHTML = '<div style="font-size:0.65rem;color:var(--cinza);">Nenhum limite configurado.</div>';
+    return;
+  }
+
+  el.innerHTML = entradas.map(e => {
+    const reservado = todasReservas.filter(r => r.data === e.data && r.status !== 'cancelado')
+      .reduce((acc, r) => acc + (parseInt(r.pessoas) || 0), 0);
+    const cor = reservado >= e.limitePessoas ? 'var(--vermelho)' : 'var(--verde-ok)';
+    return `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;font-size:0.68rem;border:1px solid rgba(201,169,110,0.25);padding:0.5rem 0.8rem;">
+      <span>📅 ${formatarData(e.data)} · até 🕐 ${e.horarioLimite} · <span style="color:${cor}">${reservado}/${e.limitePessoas} pessoas</span></span>
+      <button class="btn-acao btn-excluir" onclick="removerLimite('${e.data}')">🗑 Remover</button>
+    </div>`;
+  }).join('');
+}
+
+async function definirLimite() {
+  const data = document.getElementById('limite-data').value;
+  const horarioLimite = document.getElementById('limite-horario').value;
+  const pessoas = parseInt(document.getElementById('limite-pessoas').value);
+  if (!data || !horarioLimite || !pessoas || pessoas < 1) {
+    showToast('Preencha data, horário limite e quantidade de pessoas');
+    return;
+  }
+  await db.ref('limites_reservas/' + data).set({ horarioLimite, limitePessoas: pessoas, criadoEm: Date.now() });
+  showToast('Limite definido!');
+  document.getElementById('limite-pessoas').value = '';
+}
+
+async function removerLimite(data) {
+  await db.ref('limites_reservas/' + data).remove();
+  showToast('Limite removido — dia liberado sem limite');
 }
 
 function limparFone(fone) {
